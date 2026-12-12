@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="zh_CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no, viewport-fit=cover">
+  <title>住理·开门</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <div id="app"></div>
+  <div class="toast" id="toast"></div>
+  <div class="mask" id="mask">
+    <div class="dialog">
+      <h3 id="dlg-title"></h3>
+      <p id="dlg-text"></p>
+      <div class="d-btns">
+        <button class="d-cancel" onclick="dlg(false)">取消</button>
+        <button class="d-ok" onclick="dlg(true)">确定</button>
+      </div>
+    </div>
+  </div>
+  <script src="js/api.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

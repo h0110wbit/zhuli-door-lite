@@ -1,0 +1,16 @@
+# 构建中间产物
+app/build/
+
+# 打包出来的 APK 走 GitHub Releases，不进仓库
+*.apk
+
+# 系统与编辑器
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# 说明：app/signing/zhuli-lite.keystore 有意纳入版本管理。
+# 这是一套一次性自签名证书，密码同步写在 build.sh 里，
+# 目的是让他人能够复现出可覆盖安装的同签名 APK。
+# 若将来要发布到应用商店，需换成正式的独立签名。
