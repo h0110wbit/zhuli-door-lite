@@ -4,7 +4,7 @@
 #       只把原始资源拷进去，最终 APK 再移动到目标位置。
 # 用法：
 #   .\build.ps1
-#   .\build.ps1 -Out "..\apk\住理开门_独立版_v1.0.apk"
+#   .\build.ps1 -Out "..\apk\zhuli-door-lite-v1.0.apk"
 param(
     [string]$Sdk       = $(if ($env:ANDROID_HOME) { $env:ANDROID_HOME } else { 'D:\env\android' }),
     [string]$PlatformJar = '',
@@ -17,7 +17,7 @@ $ErrorActionPreference = 'Stop'
 $P  = $PSScriptRoot
 $BT = Join-Path $Sdk "build-tools\$BuildTools"
 if (-not $PlatformJar) { $PlatformJar = Join-Path $Sdk 'platforms\android-34\android.jar' }
-if (-not $Out) { $Out = Join-Path $P '..\apk\住理开门_独立版_v1.0.apk' }
+if (-not $Out) { $Out = Join-Path $P '..\apk\zhuli-door-lite-v1.0.apk' }
 $Stage = Join-Path $env:TEMP 'zhuli-apk-build'
 $Build = Join-Path $Stage 'build'
 

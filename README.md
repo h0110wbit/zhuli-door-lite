@@ -39,7 +39,7 @@
 住理开门/
 ├── README.md                    本文件
 ├── apk/
-│   └── 住理开门_独立版_v1.0.apk  已签名的成品安装包
+│   └── zhuli-door-lite-v1.0.apk  已签名的成品安装包（文件名用 ASCII，避免 GitHub 上传时中文被截断）
 └── app/                         源码工程
     ├── AndroidManifest.xml      权限、Activity、NFC intent-filter
     ├── build.sh                 一键构建（aapt2 → javac → d8 → 对齐 → 签名）
@@ -96,7 +96,7 @@ cd app
 .\build.ps1
 ```
 
-`build.ps1` 与 `build.sh` 的六步流程完全一致，默认读取 `ANDROID_HOME`（如 `D:\env\android`），使用 build-tools 34.0.0、platform-34 与 JDK 17，产物输出到 `../apk/住理开门_独立版_v1.0.apk`。可用参数覆盖：
+`build.ps1` 与 `build.sh` 的六步流程完全一致，默认读取 `ANDROID_HOME`（如 `D:\env\android`），使用 build-tools 34.0.0、platform-34 与 JDK 17，产物输出到 `../apk/zhuli-door-lite-v1.0.apk`。可用参数覆盖：
 
 ```powershell
 .\build.ps1 -Sdk "D:\env\android" -JdkHome "D:\java\jdk-17.0.2" -Out "..\apk\custom.apk"
