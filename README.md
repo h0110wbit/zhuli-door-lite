@@ -89,6 +89,21 @@ bash build.sh
 
 `build.sh` 默认值：`BT=/tmp/android-14`、`PLATFORM=/tmp/platform/android-34/android.jar`、`OUT=<项目目录>/../住理开门_独立版.apk`。
 
+### Windows（PowerShell）
+
+```powershell
+cd app
+.\build.ps1
+```
+
+`build.ps1` 与 `build.sh` 的六步流程完全一致，默认读取 `ANDROID_HOME`（如 `D:\env\android`），使用 build-tools 34.0.0、platform-34 与 JDK 17，产物输出到 `../apk/住理开门_独立版_v1.0.apk`。可用参数覆盖：
+
+```powershell
+.\build.ps1 -Sdk "D:\env\android" -JdkHome "D:\java\jdk-17.0.2" -Out "..\apk\custom.apk"
+```
+
+两个坑已经处理掉了，但值得知道：aapt2 无法处理含中文的路径，脚本会先把资源复制到 `%TEMP%\zhuli-apk-build` 再构建；`JAVA_HOME` 指向 JDK 8 时必须用 `-JdkHome` 指定 JDK 11+，因为 `javac -source 11` 在 8 上直接报错。
+
 ### 签名说明
 
 工程内附带自签名密钥 `signing/zhuli-lite.keystore`：
