@@ -15,7 +15,7 @@
 ## 界面预览
 
 <p align="center">
-  <img src="首页.jpg" width="320" alt="首页">
+  <img src="docs/home.jpg" width="320" alt="首页">
 </p>
 
 首页从上到下：寝室信息卡片（楼栋 · 楼层 · 房间）、开门大按钮、开门方式胶囊（点击切换 自动 / 蓝牙 / NFC）、门锁列表、开门记录入口。截图中的寝室与门锁名称已打码。
@@ -48,7 +48,9 @@
 ```
 住理开门/
 ├── README.md                    本文件
-├── 首页.jpg                     首页截图（README 预览用）
+├── docs/
+│   ├── home.jpg                 首页截图（README 预览用）
+│   └── 原APP解包分析报告.md      原版「住理生活」解包分析
 ├── apk/
 │   └── zhuli-door-lite-v1.0.apk  已签名的成品安装包（文件名用 ASCII，避免 GitHub 上传时中文被截断）
 └── app/                         源码工程
