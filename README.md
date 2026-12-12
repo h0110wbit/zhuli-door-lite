@@ -4,11 +4,21 @@
 
 - 包名：`com.zhuli.opendoor`
 - 版本：v1.0（versionCode 1）
-- 安装包体积：约 205 KB（含官方支付宝 SDK；对比原「住理生活」App 的 82 MB）
+- 安装包体积：约 213 KB（含官方支付宝 SDK；对比原「住理生活」App 的 82 MB）
 - 技术栈：Android 原生壳（WebView + NFC + BLE）+ 纯 H5 前端（无框架、无依赖）
 
 > 协议与接口逆向自「住理生活 v3.12.20」，并交叉参考了开源项目 [SEU-Door-Unlock](https://github.com/Haa1024/SEU-Door-Unlock)。
 > 本项目仅用于学习与个人便利，请勿用于商业用途或未经授权的门禁系统。
+
+---
+
+## 界面预览
+
+<p align="center">
+  <img src="首页.jpg" width="320" alt="首页">
+</p>
+
+首页从上到下：寝室信息卡片（楼栋 · 楼层 · 房间）、开门大按钮、开门方式胶囊（点击切换 自动 / 蓝牙 / NFC）、门锁列表、开门记录入口。截图中的寝室与门锁名称已打码。
 
 ---
 
@@ -38,11 +48,13 @@
 ```
 住理开门/
 ├── README.md                    本文件
+├── 首页.jpg                     首页截图（README 预览用）
 ├── apk/
 │   └── zhuli-door-lite-v1.0.apk  已签名的成品安装包（文件名用 ASCII，避免 GitHub 上传时中文被截断）
 └── app/                         源码工程
     ├── AndroidManifest.xml      权限、Activity、NFC intent-filter
-    ├── build.sh                 一键构建（aapt2 → javac → d8 → 对齐 → 签名）
+    ├── build.sh                 一键构建（Linux / macOS：aapt2 → javac → d8 → 对齐 → 签名）
+    ├── build.ps1                一键构建（Windows PowerShell 版，六步流程一致）
     ├── res/                     图标与字符串资源
     ├── libs/
     │   └── alipaysdk-15.8.17.jar  支付宝 SDK（javac/d8 编译时自动纳入）
