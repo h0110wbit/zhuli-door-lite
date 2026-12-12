@@ -313,7 +313,7 @@ public class MainActivity extends Activity {
     public class NativeBridge {
 
         @JavascriptInterface
-        public String appVersion() { return "4.7"; }
+        public String appVersion() { return "1.0"; }
 
         /* ---- 原生 HTTP（绕开 WebView 网络限制） ---- */
         @JavascriptInterface
