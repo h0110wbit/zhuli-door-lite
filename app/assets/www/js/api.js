@@ -44,7 +44,8 @@ var API = {
     nfcAssemble: '/webapi/v1/door_lock/command/nfc/active/assemble',
     commandParse: '/webapi/v1/door_lock/command/parse',
     alipayAuthInfo: '/webapi/oauth/alipay/auth_info',
-    alipayLogin: '/webapi/oauth/login'
+    alipayLogin: '/webapi/oauth/login',
+    refreshToken: '/webapi/v2/user/refresh_token'
   },
 
   /* --- 协议复刻（与原包 JS 逐行对应） --- */
@@ -143,27 +144,92 @@ var API = {
       this.EP.projectList, this.EP.bindProject, this.EP.getProjectByArea, this.EP.unbindProject,
       this.EP.alipayAuthInfo, this.EP.alipayLogin];
     var isPlatform = mode ? (mode === 'platform') : PLATFORM_PATHS.indexOf(path) >= 0;
-    var data = isPlatform ? this.beforeRequest(params) : this.beforeGtRequest(params);
-    var qs = Object.keys(data).map(function (k) {
-      return encodeURIComponent(k) + '=' + encodeURIComponent(data[k]);
-    }).join('&');
-    // 平台级接口走 pm；项目级接口（门锁/凭证/命令）走项目专属服务器
-    var base = isPlatform ? this.base : (this.projectServer || this.base);
-    var url = base + path + '?' + qs;
     var useAuth = !(mode === 'noauth');
-    var headers = useAuth ? { 'Authorization': this.token } : {};
-    return this.rawGet(url, headers).then(function (o) {
-      return self.handleResponse(o);
-    });
+    /* 每次执行都重新签名，token 刷新后才能带上新凭证 */
+    function exec() {
+      var data = isPlatform ? self.beforeRequest(params) : self.beforeGtRequest(params);
+      var qs = Object.keys(data).map(function (k) {
+        return encodeURIComponent(k) + '=' + encodeURIComponent(data[k]);
+      }).join('&');
+      // 平台级接口走 pm；项目级接口（门锁/凭证/命令）走项目专属服务器
+      var base = isPlatform ? self.base : (self.projectServer || self.base);
+      var headers = useAuth ? { 'Authorization': self.token } : {};
+      return self.rawGet(base + path + '?' + qs, headers).then(function (o) {
+        return self.handleResponse(o);
+      });
+    }
+    return this._withRefresh(exec);
   },
   get: function (path, params, mode) { return this.request('GET', path, params, mode); },
   post: function (path, params, mode) { return this.request('POST', path, params, mode); },
 
+  /** 登录态失效时先刷新 token 再重试一次；刷新也失败才回登录页 */
+  _withRefresh: function (exec) {
+    var self = this;
+    function expired() {
+      self.token = '';
+      localStorage.removeItem('zl_token');
+      if (location.hash.indexOf('#/login') !== 0) location.hash = '#/login';
+      return { msg: '登录已失效，请重新登录' };
+    }
+    return exec().catch(function (e) {
+      if (!e || !e.loginExpired || !self.token) throw e;
+      return self.refreshToken().then(function () {
+        /* 刷新成功：重发一次；若仍然失效才退出登录 */
+        return exec().catch(function (e2) {
+          if (e2 && e2.loginExpired) throw expired();
+          throw e2;
+        });
+      }, function () {
+        throw expired();
+      });
+    });
+  },
+
+  /** 续期登录态：GET /webapi/v2/user/refresh_token（平台签名），返回新的 platform token */
+  _refreshing: null,
+  refreshToken: function () {
+    var self = this;
+    if (this._refreshing) return this._refreshing;
+    var phone = localStorage.getItem('zl_phone') || '';
+    if (!phone || !this.token) return Promise.reject({ msg: '缺少登录信息' });
+    var params = {
+      phone: phone,
+      appVersion: (typeof window.ZlNative !== 'undefined' && window.ZlNative.appVersion)
+        ? window.ZlNative.appVersion() : 'web',
+      systemType: 'android',
+      systemVersion: (function () {
+        var m = (navigator.userAgent || '').match(/Android[\s\/]([\d.]+)/);
+        return m ? m[1] : '';
+      })(),
+      deviceModel: 'android',
+      deviceToken: '',
+      user_extends: { isAlipayAppExist: false },
+      pId: localStorage.getItem('zl_server_appid') || ''
+    };
+    var signed = this.beforeRequest(params);
+    var qs = Object.keys(signed).map(function (k) {
+      return encodeURIComponent(k) + '=' + encodeURIComponent(signed[k]);
+    }).join('&');
+    var url = this.base + this.EP.refreshToken + '?' + qs;
+    this._refreshing = this.rawGet(url, { 'Authorization': this.token }).then(function (o) {
+      var data = self.decodeData(o);
+      if (!data || !data.token) throw { msg: (o && (o.msg || o.message)) || '刷新登录态失败' };
+      self.token = data.token;
+      localStorage.setItem('zl_token', data.token);
+      self._refreshing = null;
+      return data;
+    }, function (e) {
+      self._refreshing = null;
+      throw e;
+    });
+    return this._refreshing;
+  },
+
   handleResponse: function (o) {
     if (o.msg === '登录信息已失效，请重新登录！') {
-      localStorage.removeItem('zl_token');
-      location.hash = '#/login';
-      throw { msg: '登录已失效' };
+      /* 交给 _withRefresh 处理：先尝试续期，失败再回登录页 */
+      throw { msg: '登录已失效', loginExpired: true };
     }
     if (o.result) {
       if (o.data !== undefined && o.data !== null) {
@@ -258,13 +324,16 @@ var API = {
   /** 项目级 POST（gt 签名 + 表单体） */
   postForm: function (path, params) {
     var self = this;
-    var data = this.beforeGtRequest(params || {});
-    var qs = Object.keys(data).map(function (k) {
-      return encodeURIComponent(k) + '=' + encodeURIComponent(data[k]);
-    }).join('&');
-    var url = (this.projectServer || this.base) + path;
-    var headers = { 'Authorization': this.token, 'Content-Type': 'application/x-www-form-urlencoded' };
-    return this.rawPost(url, headers, qs).then(function (o) { return self.handleResponse(o); });
+    function exec() {
+      var data = self.beforeGtRequest(params || {});
+      var qs = Object.keys(data).map(function (k) {
+        return encodeURIComponent(k) + '=' + encodeURIComponent(data[k]);
+      }).join('&');
+      var url = (self.projectServer || self.base) + path;
+      var headers = { 'Authorization': self.token, 'Content-Type': 'application/x-www-form-urlencoded' };
+      return self.rawPost(url, headers, qs).then(function (o) { return self.handleResponse(o); });
+    }
+    return this._withRefresh(exec);
   },
 
   /** 解码响应 data 字段（base64 → JSON） */

@@ -17,7 +17,7 @@ $ErrorActionPreference = 'Stop'
 $P  = $PSScriptRoot
 $BT = Join-Path $Sdk "build-tools\$BuildTools"
 if (-not $PlatformJar) { $PlatformJar = Join-Path $Sdk 'platforms\android-34\android.jar' }
-if (-not $Out) { $Out = Join-Path $P '..\apk\zhuli-door-lite-v1.1.apk' }
+if (-not $Out) { $Out = Join-Path $P '..\apk\zhuli-door-lite-v1.2.apk' }
 $Stage = Join-Path $env:TEMP 'zhuli-apk-build'
 $Build = Join-Path $Stage 'build'
 
@@ -111,3 +111,6 @@ Move-Item -LiteralPath $signed -Destination $Out
 
 $item = Get-Item -LiteralPath $Out
 Write-Host ("构建完成：{0}（{1:N0} 字节）" -f $item.FullName, $item.Length)
+
+Write-Host ''
+& (Join-Path $P 'verify.ps1') -Apk $Out -Sdk $Sdk -BuildTools $BuildTools

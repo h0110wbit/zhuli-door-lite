@@ -7,7 +7,7 @@
 ![Platform](https://img.shields.io/badge/platform-Android-3DDC84?logo=android&logoColor=white)
 ![minSdk](https://img.shields.io/badge/minSdk-24-blue)
 ![targetSdk](https://img.shields.io/badge/targetSdk-34-blue)
-![Version](https://img.shields.io/badge/version-1.1-orange)
+![Version](https://img.shields.io/badge/version-1.2-orange)
 ![Size](https://img.shields.io/badge/APK-217%20KB-brightgreen)
 
 [功能](#功能) · [快速开始](#快速开始) · [构建](#从源码构建) · [原理](#工作原理) · [常见问题](#常见问题)
@@ -54,6 +54,7 @@
 | 开门方式不可用提示 | ✅ | 蓝牙未开启且 NFC 未启用时直接提示，不会假报开门成功 |
 | 凭证同步 | ✅ | 设置 → 维护 → 重新同步门锁凭证（修复「用户已删除」） |
 | **添加数字钥匙** | ✅ | 凭证被删除或寝室未下发钥匙时，在门锁上新建一把数字钥匙（蓝牙激活，门锁播报「钥匙添加成功」） |
+| 多寝室切换 | ✅ | 绑定了多个寝室时，点宿舍卡片选择主锁，门锁列表中也可一键切换 |
 | NFC 标签诊断 | ✅ | 显示 UID / 标签类型 / ATQA·SAK / 内嵌设备 ID，便于排查 |
 | 系统返回键 | ✅ | 二级页回退上页，首页退到后台（不误关） |
 | 开门记录 | ✅ | 近 90 天记录（`/webapi/v1/door_lock/access/logs`），可按全部 / 成功 / 失败筛选，显示开门渠道与结果 |
@@ -63,7 +64,7 @@
 
 **安装**
 
-从 [Releases](https://github.com/h0110wbit/zhuli-door-lite/releases) 下载 `zhuli-door-lite-v1.1.apk`（约 217 KB）安装。仓库不收录 APK，需要的话也可以按下方步骤自行构建。
+从 [Releases](https://github.com/h0110wbit/zhuli-door-lite/releases) 下载 `zhuli-door-lite-v1.2.apk`（约 217 KB）安装。仓库不收录 APK，需要的话也可以按下方步骤自行构建。
 
 **首次使用**
 
@@ -90,7 +91,7 @@ cd app
 .\build.ps1
 ```
 
-默认读取 `ANDROID_HOME`（如 `D:\env\android`），使用 build-tools 34.0.0、platform-34 与 JDK 17，产物输出到 `../apk/zhuli-door-lite-v1.1.apk`。可覆盖参数：
+默认读取 `ANDROID_HOME`（如 `D:\env\android`），使用 build-tools 34.0.0、platform-34 与 JDK 17，产物输出到 `../apk/zhuli-door-lite-v1.2.apk`。构建结束会自动调用 `verify.ps1` 校验版本号、assets 一致性与签名。可覆盖参数：
 
 ```powershell
 .\build.ps1 -Sdk "D:\env\android" -JdkHome "D:\java\jdk-17.0.2" -Out "..\apk\custom.apk"
@@ -101,7 +102,7 @@ cd app
 ```bash
 BT=/path/to/build-tools \
 PLATFORM=/path/to/platform-34/android.jar \
-OUT=../zhuli-door-lite-v1.1.apk \
+OUT=../zhuli-door-lite-v1.2.apk \
 bash build.sh
 ```
 
@@ -267,7 +268,7 @@ SDK 使用官方 `alipaysdk-android:15.8.17`（与原 App 同版本）。未安�
 
 **从 v1.0 升级**
 
-直接覆盖安装即可。v1.1 的 versionCode 为 42，高于 v1.0 的 1。若装过更早期的 v4.x 包（版本号更高），需先卸载再安装，否则系统判定为降级而拒绝。
+直接覆盖安装即可。v1.2 的 versionCode 为 43，高于 v1.1 的 42 与 v1.0 的 1。若装过更早期的 v4.x 包（版本号更高），需先卸载再安装，否则系统判定为降级而拒绝。
 
 **会收集数据吗**
 
@@ -278,6 +279,23 @@ SDK 使用官方 `alipaysdk-android:15.8.17`（与原 App 同版本）。未安�
 账号、学校、寝室分配和门锁凭证都由学校后台管理，App 无法绕过；本地只缓存服务端签发的凭证。
 
 ## 更新日志
+
+### v1.2（versionCode 43）
+
+工程优化 + 体验补齐，开门协议未变。
+
+- 移除 `MainActivity` 中约 170 行无调用的蓝牙栈与桥方法（实际开门由 `DoorBle` 独立实现），`classes.dex` 减少约 6 KB
+- 版本号收敛为单一来源：`appVersion()` 读取 APK 自身版本，不再在 Java 里重复写字符串
+- 新增构建后自动校验 `verify.ps1`：包名、版本号、assets 哈希、签名与摘要，任一不符即构建失败
+- **多寝室切换**：宿舍卡片点开可选择主锁，门锁列表里点条目也能切换，主锁带「主锁」标记
+- **状态随系统刷新**：从系统设置开关蓝牙/NFC 回到 App，首页胶囊与设置页能力状态立即更新
+- **开门记录分页**：每页 30 条，底部「加载更多」，不再一次拉取近 90 天全部记录
+- **记录时间修正**：兼容带秒 / 不带秒 / ISO 三种时间格式，不再出现「2026-12-13 12」这种被切掉分钟的显示
+- 兜底状态文案由「未就绪开门」改为「开门不可用」
+- 登录页记住上次手机号，密码支持显示 / 隐藏
+- **蓝牙扫描声明 `neverForLocation`**：Android 12+ 不再因缺少定位权限导致扫描返回空
+- **登录态自动续期**：调用 `/webapi/v2/user/refresh_token`，启动、回到前台或遇到「登录已失效」时先续期再重试，续期失败才回登录页
+- 安装包 222,000 字节
 
 ### v1.1（versionCode 42）
 

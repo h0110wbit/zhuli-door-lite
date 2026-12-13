@@ -53,7 +53,8 @@ function viewLogin() {
     '  <div class="login-hero"><div class="logo"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"><circle cx="8.2" cy="8.2" r="4.2"/><path d="M11.3 11.3L20 20"/><path d="M16.8 16.8l2-2"/><path d="M19 19l2-2"/></svg></div><h1>住理·开门</h1>' +
     '  <p>校园门锁 · 精简版</p></div>' +
     '  <div class="field"><input id="f-phone" type="tel" inputmode="numeric" placeholder="手机号" maxlength="11"></div>' +
-    '  <div class="field"><input id="f-pwd" type="password" inputmode="numeric" placeholder="6位数字密码" maxlength="6"></div>' +
+    '  <div class="field"><input id="f-pwd" type="password" inputmode="numeric" placeholder="6位数字密码" maxlength="6">' +
+    '  <button class="pwd-eye" id="btn-eye" type="button">显示</button></div>' +
     '  <div class="field" id="row-code" style="display:none"><input id="f-code" type="text" inputmode="numeric" placeholder="图形验证码" maxlength="4">' +
     '  <div id="code-img" style="flex-shrink:0" onclick="sendCaptcha()"></div></div>' +
     '  <div class="pwd-hint"><div class="ph-title">初始密码</div>' +
@@ -67,6 +68,20 @@ function viewLogin() {
     '</div>';
   var verEl = document.getElementById('ver-tag');
   verEl.textContent = 'v' + (hasNative() ? window.ZlNative.appVersion() : 'web');
+  /* 记住上次登录的手机号 */
+  var phoneInput = document.getElementById('f-phone');
+  var lastPhone = localStorage.getItem('zl_last_phone') || '';
+  if (lastPhone && phoneInput) phoneInput.value = lastPhone;
+  /* 密码显隐 */
+  var eye = document.getElementById('btn-eye');
+  if (eye) {
+    eye.onclick = function () {
+      var p = document.getElementById('f-pwd');
+      var show = p.type === 'password';
+      p.type = show ? 'text' : 'password';
+      eye.textContent = show ? '隐藏' : '显示';
+    };
+  }
   document.getElementById('btn-reset').onclick = function () { go('#/reset'); };
   document.getElementById('btn-login').onclick = doLogin;
   var ab = document.getElementById('btn-alipay');
@@ -98,6 +113,7 @@ function doLogin() {
   API.mode = 'real';
   localStorage.setItem('zl_mode', 'real');
   localStorage.setItem('zl_phone', phone);
+  localStorage.setItem('zl_last_phone', phone);
   var codeRow = document.getElementById('row-code');
   var code = codeRow.style.display === 'none' ? '' : document.getElementById('f-code').value.trim();
   // 参照 SEU-Door-Unlock 已验证实现：登录只签 phone/pwd/code 三个参数
@@ -392,7 +408,7 @@ function viewHome() {
     topbar('住理·开门', false,
       '<button class="action" onclick="go(\'#/settings\')">设置</button>') +
     '<div class="page">' +
-    '  <div class="card addr-card" onclick="go(\'#/bind\')" style="cursor:pointer"><div class="label">MY DORMITORY</div>' +
+    '  <div class="card addr-card" onclick="openDormCard()" style="cursor:pointer"><div class="label">MY DORMITORY</div>' +
     '  <div class="addr" id="home-addr">加载中…</div><div class="sub" id="home-sub"></div>' +
     '  <div class="sub" style="color:var(--primary);font-weight:500" id="home-bind-hint"></div></div>' +
     '  <div class="open-btn-wrap">' +
@@ -412,14 +428,18 @@ function loadHome() {
   var subEl = document.getElementById('home-sub');
   var listEl = document.getElementById('lock-list');
   fetchDorm().then(function (dorm) {
-    if (dorm.address) {
-      addrEl.textContent = dorm.address;
-      subEl.textContent = '已绑定 ' + dorm.items.length + ' 把门锁';
+    var items = dorm.items || [];
+    var cur = pickCurrentLock(items);
+    if (cur) {
+      addrEl.textContent = lockLabel(cur);
+      subEl.textContent = items.length > 1
+        ? ('共 ' + items.length + ' 把门锁 · 点击切换寝室')
+        : '已绑定 1 把门锁';
     } else {
       addrEl.textContent = '未绑定寝室';
       setBindHint();
     }
-    renderDormLocks(dorm.items || []);
+    renderDormLocks(items);
     renderModeIndicator();
   }).catch(function (e) {
     addrEl.textContent = '寝室信息加载失败';
@@ -430,6 +450,53 @@ function loadHome() {
       '<button class="btn plain" style="margin-top:10px" onclick="go(\'#/bind\')">去绑定寝室</button>';
   });
 }
+/* ---- 多寝室：当前主锁存在 zl_current_device，未设置时用第一把 ---- */
+function lockLabel(l) {
+  if (!l) return '';
+  var t = [l.building, l.floor, l.room].filter(Boolean).join(' · ');
+  return t || ('门锁 ' + (l.deviceId || ''));
+}
+function currentDeviceId() { return localStorage.getItem('zl_current_device') || ''; }
+function pickCurrentLock(items) {
+  items = items || [];
+  var id = currentDeviceId();
+  for (var i = 0; i < items.length; i++) {
+    if (String(items[i].deviceId) === String(id)) return items[i];
+  }
+  return items[0] || null;
+}
+function setCurrentLock(deviceId) {
+  localStorage.setItem('zl_current_device', String(deviceId));
+  toast('已设为主锁');
+  render();
+}
+function openDormCard() {
+  var items = (API.dorm && API.dorm.items) || [];
+  if (items.length > 1) { chooseDorm(); return; }
+  go('#/bind');
+}
+/* 多寝室选择：复用全局遮罩，把标题与内容换成寝室列表 */
+function chooseDorm() {
+  var items = (API.dorm && API.dorm.items) || [];
+  if (!items.length) { go('#/bind'); return; }
+  var cur = pickCurrentLock(items);
+  var rows = items.map(function (l) {
+    var on = cur && String(l.deviceId) === String(cur.deviceId);
+    return '<span class="dlg-row' + (on ? ' on' : '') + '" data-id="' + esc(l.deviceId) + '">' +
+      '<span>' + esc(lockLabel(l)) + '</span>' +
+      (on ? '<span class="dlg-on">当前</span>' : '') + '</span>';
+  }).join('');
+  document.getElementById('dlg-title').textContent = '选择寝室';
+  document.getElementById('dlg-text').innerHTML = '<span class="dlg-rows">' + rows + '</span>';
+  document.getElementById('mask').classList.add('show');
+  Array.prototype.forEach.call(document.querySelectorAll('#dlg-text .dlg-row'), function (el) {
+    el.onclick = function () {
+      localStorage.setItem('zl_current_device', el.getAttribute('data-id'));
+      document.getElementById('mask').classList.remove('show');
+      render();
+    };
+  });
+}
 function renderDormLocks(items) {
   var listEl = document.getElementById('lock-list');
   items = items || [];
@@ -438,16 +505,19 @@ function renderDormLocks(items) {
       '<button class="btn plain" style="margin-top:10px" onclick="go(\'#/bind\')">去绑定寝室</button>';
     return;
   }
+  var cur = pickCurrentLock(items);
   listEl.innerHTML = items.map(function (l) {
     var sub = [];
     if (l.mac) sub.push(l.mac);
     if (l.battery) sub.push('电量 ' + l.battery + '%');
+    var on = cur && String(l.deviceId) === String(cur.deviceId);
     return '<div class="lock-item"><div class="l-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="8.2" cy="8.2" r="4.2"/><path d="M11.3 11.3L20 20"/></svg></div>' +
-      '<div class="l-info"><div class="l-name">' + esc(l.name || '门锁') + '</div>' +
-      '<div class="l-sub">' + esc(sub.join(' · ') || ('设备 ' + (l.deviceId || ''))) + '</div></div>' +
+      '<div class="l-info" onclick="setCurrentLock(\'' + esc(l.deviceId) + '\')">' +
+      '<div class="l-name">' + esc(l.name || '门锁') + (on ? '<span class="l-badge">主锁</span>' : '') + '</div>' +
+      '<div class="l-sub">' + esc(lockLabel(l)) + (sub.length ? ' · ' + esc(sub.join(' · ')) : '') + '</div></div>' +
       '<button class="l-btn" onclick="openLock(\'' + esc(l.deviceId) + '\')">开门</button></div>';
   }).join('');
-  curLock = items[0];
+  curLock = cur;
 }
 /* 未绑定/未查到地址时，在宿舍卡片下显示绑定引导 */
 function setBindHint() {
@@ -625,7 +695,7 @@ function activateKeyBle(deviceId, mac, credId) {
 }
 /* 设置页「添加数字钥匙」入口：旧钥匙可能已被删除，失败则新建一把重试 */
 function activateKey() {
-  var lock = (API.dorm && API.dorm.items && API.dorm.items[0]) || curLock;
+  var lock = curLock || (API.dorm && pickCurrentLock(API.dorm.items));
   if (!lock) return toast('请先绑定寝室');
   if (!hasNative() || !window.ZlNative.bleUnlock) return toast('当前版本不支持激活');
   if (!window.ZlNative.bleEnabled()) return toast('请先打开蓝牙');
@@ -748,7 +818,7 @@ function setMethodChip(name, cls) {
   if (!name) { chip.style.display = 'none'; chip.textContent = ''; return; }
   chip.style.display = 'inline-block';
   chip.className = 'method-chip ' + (cls || '');
-  chip.textContent = name === '演示' ? '演示模式' : name + '开门';
+  chip.textContent = name === '演示' ? '演示模式' : (cls === 'off' ? '开门不可用' : name + '开门');
 }
 /* 当前开门方式指示器（常驻首页，点击可快速切换） */
 function effectiveMethod() {
@@ -785,6 +855,13 @@ function cycleUnlockMode() {
   renderModeIndicator();
   toast(next === 'auto' ? '已切换：自动选择' : next === 'ble' ? '已切换：蓝牙开门' : '已切换：NFC 开门');
 }
+/* 从系统设置切回 App 时重新计算能力状态（蓝牙/NFC 可能刚被开关），顺手续期登录态 */
+window.__appResume = function () {
+  if (API.token) API.refreshToken().catch(function () {});
+  var h = (location.hash || '#/home').replace('#/', '').split('?')[0];
+  if (!h || h === 'home') { renderModeIndicator(); }
+  else if (h === 'settings') { render(); }
+};
 /* 带方式前缀的进度提示 */
 function openStep(msg) {
   openTip((openMethod && openMethod !== '演示' ? '【' + openMethod + '】' : '') + msg);
@@ -1070,10 +1147,41 @@ function loadLocks() {
 var HISTORY_CH = { 0: '未知', 1: '蓝牙', 2: 'NFC', 3: '密码', 4: 'IC卡' };
 var HISTORY_RES = { 1: '成功', 2: '失败', 3: '拒绝' };
 var historyFilter = null;   // null=全部, 1=成功, 2=失败
+var historyState = { page: 1, size: 30, rows: [], done: false, loading: false };
 function pad2(n) { return (n < 10 ? '0' : '') + n; }
 function fmtDT(d) {
   return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()) +
     ' ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes()) + ':' + pad2(d.getSeconds());
+}
+/* 只截到分钟，兼容“带秒 / 不带秒 / ISO”三种返回，避免把分钟切掉 */
+function historyTime(v) {
+  var t = String(v || '').replace('T', ' ');
+  var m = t.match(/^(\d{4}-\d{2}-\d{2})\s+(\d{2}:\d{2})/);
+  return m ? (m[1] + ' ' + m[2]) : t;
+}
+function historyItemHtml(g) {
+  var res = Number(g.access_result);
+  var ch = Number(g.access_channel);
+  var cls = res === 1 ? '' : (res === 3 ? ' warn' : ' fail');
+  var resText = HISTORY_RES[res] || '未知';
+  var chText = HISTORY_CH[ch] || '未知';
+  return '<div class="log-item"><div class="dot' + cls + '"></div>' +
+    '<div class="log-info"><div class="log-t1">使用' + esc(chText) + '开门 ' + esc(resText) + '</div>' +
+    '<div class="log-t2">' + (g.device_name ? esc(g.device_name) : '寝室门锁') + '</div></div>' +
+    '<div class="log-time">' + esc(historyTime(g.access_time)) + '</div></div>';
+}
+function renderHistoryList() {
+  var listEl = document.getElementById('log-list');
+  if (!listEl) return;
+  if (!historyState.rows.length) {
+    listEl.innerHTML = '<div class="empty">暂无开门记录</div>';
+    return;
+  }
+  var html = historyState.rows.map(historyItemHtml).join('');
+  if (!historyState.done) {
+    html += '<button class="btn plain" style="margin-top:12px" onclick="loadHistory()">加载更多</button>';
+  }
+  listEl.innerHTML = html;
 }
 function viewHistory() {
   appEl.innerHTML =
@@ -1086,15 +1194,21 @@ function viewHistory() {
     '  </div>' +
     '  <div id="log-list"><div class="empty">加载中…</div></div>' +
     '</div>';
-  loadHistory();
+  loadHistory(true);
 }
 function setHistoryFilter(v) {
   historyFilter = v;
   render();
 }
-function loadHistory() {
+/* reset=true 重新从第一页拉；不传则追加下一页 */
+function loadHistory(reset) {
   var listEl = document.getElementById('log-list');
-  if (!listEl) return;
+  if (!listEl || historyState.loading) return;
+  if (reset) {
+    historyState = { page: 1, size: 30, rows: [], done: false, loading: false };
+    listEl.innerHTML = '<div class="empty">加载中…</div>';
+  }
+  if (historyState.done) return;
   var staffId = API.userId || localStorage.getItem('zl_user_id') || '';
   if (!staffId) {
     listEl.innerHTML = '<div class="empty">缺少用户信息，请退出后重新登录</div>';
@@ -1103,34 +1217,26 @@ function loadHistory() {
   var end = new Date();
   var begin = new Date(end.getTime() - 90 * 24 * 3600 * 1000);   // 近 90 天
   var params = {
-    page_index: 1, page_size: 9999,
+    page_index: historyState.page, page_size: historyState.size,
     staff_id: staffId,
     access_start_time: fmtDT(new Date(begin.getFullYear(), begin.getMonth(), begin.getDate(), 0, 0, 0)),
     access_end_time: fmtDT(new Date(end.getFullYear(), end.getMonth(), end.getDate(), 23, 59, 59))
   };
   if (historyFilter !== null) params.access_result = historyFilter;
 
+  historyState.loading = true;
   API.get(API.EP.history, params).then(function (data) {
     var rows = (data && data.rows) || [];
-    if (!rows.length) {
-      listEl.innerHTML = '<div class="empty">暂无开门记录</div>';
-      return;
-    }
-    listEl.innerHTML = rows.map(function (g) {
-      var res = Number(g.access_result);
-      var ch = Number(g.access_channel);
-      var cls = res === 1 ? '' : (res === 3 ? ' warn' : ' fail');
-      var resText = HISTORY_RES[res] || '未知';
-      var chText = HISTORY_CH[ch] || '未知';
-      var time = String(g.access_time || '').replace('T', ' ').replace(/:\d\d$/, '');
-      return '<div class="log-item"><div class="dot' + cls + '"></div>' +
-        '<div class="log-info"><div class="log-t1">使用' + esc(chText) + '开门 ' + esc(resText) + '</div>' +
-        '<div class="log-t2">' + (g.device_name ? esc(g.device_name) : '寝室门锁') + '</div></div>' +
-        '<div class="log-time">' + esc(time) + '</div></div>';
-    }).join('');
+    historyState.loading = false;
+    historyState.page++;
+    historyState.rows = historyState.rows.concat(rows);
+    historyState.done = rows.length < historyState.size;
+    renderHistoryList();
   }).catch(function (e) {
+    historyState.loading = false;
+    if (historyState.rows.length) { toast('加载失败：' + ((e && e.msg) || '网络错误')); return; }
     listEl.innerHTML = '<div class="empty">加载失败：' + esc((e && e.msg) || '网络错误') + '</div>' +
-      '<button class="btn plain" style="margin-top:10px" onclick="loadHistory()">重试</button>';
+      '<button class="btn plain" style="margin-top:10px" onclick="loadHistory(true)">重试</button>';
   });
 }
 
@@ -1197,7 +1303,7 @@ function viewSettings() {
 }
 /* 重新同步门锁凭证：走服务器在线指令链路，重建门锁上的用户凭证 */
 function resyncLock() {
-  var lock = (API.dorm && API.dorm.items && API.dorm.items[0]) || curLock;
+  var lock = curLock || (API.dorm && pickCurrentLock(API.dorm.items));
   var id = lock && (lock.deviceId || lock.device_id);
   if (!id) return toast('未找到门锁，请先绑定寝室');
   confirmDlg('重新同步凭证', '请靠近门锁并保持蓝牙开启，同步过程约需 10 秒。继续？').then(function (ok) {
@@ -1220,7 +1326,7 @@ function nfcDiag() {
   if (!hasNative() || !window.ZlNative.nfcLastTag) return toast('当前版本不支持 NFC 诊断');
   var info = {};
   try { info = JSON.parse(window.ZlNative.nfcLastTag() || '{}'); } catch (e) {}
-  var lock = (API.dorm && API.dorm.items && API.dorm.items[0]) || null;
+  var lock = curLock || (API.dorm && pickCurrentLock(API.dorm.items));
   var lines = [];
   if (!info.present) {
     lines.push('尚未检测到任何 NFC 标签。');
@@ -1260,4 +1366,6 @@ function logout() {
 /* ============ 启动 ============ */
 API.mode = 'real';
 localStorage.setItem('zl_mode', 'real');
+/* 启动时静默续期，避免冷启动就撞上过期 token */
+if (API.token) { API.refreshToken().catch(function () {}); }
 render();

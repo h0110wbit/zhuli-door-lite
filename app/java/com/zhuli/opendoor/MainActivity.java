@@ -4,31 +4,18 @@ import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.bluetooth.BluetoothAdapter;
-import android.bluetooth.BluetoothDevice;
-import android.bluetooth.BluetoothGatt;
-import android.bluetooth.BluetoothGattCallback;
-import android.bluetooth.BluetoothGattCharacteristic;
-import android.bluetooth.BluetoothGattDescriptor;
-import android.bluetooth.BluetoothGattService;
 import android.bluetooth.BluetoothManager;
-import android.bluetooth.BluetoothProfile;
-import android.bluetooth.le.BluetoothLeScanner;
-import android.bluetooth.le.ScanCallback;
-import android.bluetooth.le.ScanResult;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
-import android.net.Uri;
 import android.nfc.NfcAdapter;
 import android.nfc.Tag;
-import android.nfc.tech.IsoDep;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.SystemClock;
 import android.os.VibrationEffect;
 import android.util.Log;
 import android.os.Vibrator;
-import android.view.KeyEvent;
 import android.view.ViewGroup;
 import java.net.HttpURLConnection;
 import java.net.URL;
@@ -38,12 +25,7 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 
-import org.json.JSONArray;
 import org.json.JSONObject;
-
-import java.util.ArrayDeque;
-import java.util.Queue;
-import java.util.UUID;
 
 /**
  * 住理·开门 独立版
@@ -58,19 +40,7 @@ public class MainActivity extends Activity {
     private volatile long pendingTagAt = 0;
     private static final long TAG_TTL_MS = 8000;   // 标签 8 秒内有效，兼顾“先贴卡再按按钮”
 
-    // BLE
     private BluetoothAdapter btAdapter;
-    private BluetoothLeScanner bleScanner;
-    private BluetoothGatt bleGatt;
-    private BluetoothGattCharacteristic writeChar;
-    private volatile boolean bleScanning = false;
-    private JSONArray bleDevices = new JSONArray();
-    private static final UUID SVC_UUID = UUID.fromString("0000ff12-0000-1000-8000-00805f9b34fb");
-    private static final UUID WRITE_UUID = UUID.fromString("0000ff01-0000-1000-8000-00805f9b34fb");
-    private static final UUID NOTIFY_UUID = UUID.fromString("0000ff02-0000-1000-8000-00805f9b34fb");
-    private static final UUID CCCD_UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb");
-    private final Queue<byte[]> writeQueue = new ArrayDeque<>();
-    private volatile boolean writing = false;
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override
@@ -182,7 +152,11 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         enableNfcReader();
-        if (webView != null) webView.onResume();
+        if (webView != null) {
+            webView.onResume();
+            /* 用户可能刚在系统设置里开关蓝牙/NFC，回来时让 H5 重新计算能力状态 */
+            js("window.__appResume && window.__appResume()");
+        }
     }
 
     /* 系统返回键 / 返回手势：优先回退 WebView 内的页面历史，首页则退到后台而不是关闭 App */
@@ -242,99 +216,18 @@ public class MainActivity extends Activity {
         return out;
     }
 
-    /* ==================== BLE ==================== */
-    private final ScanCallback scanCallback = new ScanCallback() {
-        @Override
-        public void onScanResult(int callbackType, ScanResult result) {
-            if (!bleScanning) return;
-            BluetoothDevice d = result.getDevice();
-            String name = d.getName();
-            if (name == null || !name.startsWith("XN")) return;
-            try {
-                JSONObject o = new JSONObject();
-                o.put("name", name);
-                o.put("address", d.getAddress());
-                boolean dup = false;
-                for (int i = 0; i < bleDevices.length(); i++) {
-                    if (bleDevices.getJSONObject(i).getString("address").equals(d.getAddress())) { dup = true; break; }
-                }
-                if (!dup) bleDevices.put(o);
-            } catch (Exception ignored) {}
-        }
-    };
-
-    private void stopScan() {
-        bleScanning = false;
-        try { if (bleScanner != null) bleScanner.stopScan(scanCallback); } catch (Exception ignored) {}
-    }
-
-    private final BluetoothGattCallback gattCallback = new BluetoothGattCallback() {
-        @Override
-        public void onConnectionStateChange(BluetoothGatt g, int status, int newState) {
-            if (newState == BluetoothProfile.STATE_CONNECTED) {
-                g.discoverServices();
-            } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
-                try { g.close(); } catch (Exception ignored) {}
-                if (bleGatt == g) { bleGatt = null; writeChar = null; }
-                js("window.__bleState && window.__bleState('disconnected')");
-            }
-        }
-
-        @Override
-        public void onServicesDiscovered(BluetoothGatt g, int status) {
-            if (status != BluetoothGatt.GATT_SUCCESS) return;
-            BluetoothGattService svc = g.getService(SVC_UUID);
-            if (svc == null) { js("window.__bleState && window.__bleState('no_service')"); return; }
-            writeChar = svc.getCharacteristic(WRITE_UUID);
-            BluetoothGattCharacteristic notify = svc.getCharacteristic(NOTIFY_UUID);
-            if (notify == null) { js("window.__bleState && window.__bleState('no_notify')"); return; }
-            g.setCharacteristicNotification(notify, true);
-            BluetoothGattDescriptor cccd = notify.getDescriptor(CCCD_UUID);
-            if (cccd != null) {
-                cccd.setValue(BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE);
-                g.writeDescriptor(cccd);
-            } else {
-                js("window.__bleState && window.__bleState('ready')");
-            }
-        }
-
-        @Override
-        public void onDescriptorWrite(BluetoothGatt g, BluetoothGattDescriptor d, int status) {
-            js("window.__bleState && window.__bleState('ready')");
-        }
-
-        @Override
-        public void onCharacteristicWrite(BluetoothGatt g, BluetoothGattCharacteristic c, int status) {
-            writing = false;
-            drainWrite();
-        }
-
-        @Override
-        public void onCharacteristicChanged(BluetoothGatt g, BluetoothGattCharacteristic c, byte[] value) {
-            if (value != null) {
-                js("window.__bleNotify && window.__bleNotify('" + bytesToHex(value) + "')");
-            }
-        }
-    };
-
-    private synchronized void drainWrite() {
-        if (writing || writeChar == null || bleGatt == null) return;
-        byte[] data = writeQueue.poll();
-        if (data == null) return;
-        writing = true;
-        writeChar.setValue(data);
-        writeChar.setWriteType(BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT);
-        if (!bleGatt.writeCharacteristic(writeChar)) {
-            writing = false;
-            js("window.__bleState && window.__bleState('write_fail')");
-        }
-    }
-
     /* ==================== JS 桥 ==================== */
     public class NativeBridge {
 
         @JavascriptInterface
-        public String appVersion() { return "1.1"; }
+        public String appVersion() {
+            /* 版本号唯一来源是 AndroidManifest，避免 Java 里再写一份字符串 */
+            try {
+                return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+            } catch (Exception e) {
+                return "";
+            }
+        }
 
         /* ---- 原生 HTTP（绕开 WebView 网络限制） ---- */
         @JavascriptInterface
@@ -398,13 +291,6 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public boolean nfcTagPresent() {
             return pendingTag != null && (SystemClock.elapsedRealtime() - pendingTagAt) < TAG_TTL_MS;
-        }
-
-        @JavascriptInterface
-        public String nfcTagId() {
-            Tag tag = pendingTag;
-            if (tag == null) return "";
-            return bytesToHex(tag.getId()).toUpperCase();
         }
 
         /** 是否安装支付宝客户端 */
@@ -472,25 +358,6 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
-        public String nfcTransceive(String hexCommand) {
-            Tag tag = pendingTag;
-            if (tag == null) return "ERR:NO_TAG";
-            IsoDep iso = IsoDep.get(tag);
-            if (iso == null) return "ERR:NOT_ISO_DEP";
-            try {
-                iso.connect();
-                iso.setTimeout(5000);
-                byte[] resp = iso.transceive(hexToBytes(hexCommand));
-                vibrate(100);
-                return bytesToHex(resp);
-            } catch (Exception e) {
-                return "ERR:" + e.getClass().getSimpleName();
-            } finally {
-                try { iso.close(); } catch (Exception ignored) {}
-            }
-        }
-
-        @JavascriptInterface
         public void clearNfcTag() { pendingTag = null; pendingTagAt = 0; }
 
         /* ---- BLE ---- */
@@ -503,25 +370,6 @@ public class MainActivity extends Activity {
         public boolean bleEnabled() {
             return btAdapter != null && btAdapter.isEnabled();
         }
-
-        @JavascriptInterface
-        public void bleStartScan(int timeoutMs) {
-            if (btAdapter == null || !btAdapter.isEnabled()) { js("window.__bleState && window.__bleState('bt_off')"); return; }
-            bleDevices = new JSONArray();
-            bleScanner = btAdapter.getBluetoothLeScanner();
-            if (bleScanner == null) { js("window.__bleState && window.__bleState('bt_off')"); return; }
-            bleScanning = true;
-            try { bleScanner.startScan(scanCallback); } catch (Exception e) { js("window.__bleState && window.__bleState('scan_err')"); return; }
-            // 超时后汇总设备列表
-            new Thread(() -> {
-                try { Thread.sleep(Math.max(1000, timeoutMs)); } catch (Exception ignored) {}
-                stopScan();
-                js("window.__bleDevices && window.__bleDevices(" + bleDevices.toString() + ")");
-            }).start();
-        }
-
-        @JavascriptInterface
-        public String bleDiscoveredDevices() { return bleDevices.toString(); }
 
         /** 在线开门：发送服务器下发的指令包，回传门锁响应（逗号分隔 hex） */
         @JavascriptInterface
@@ -581,31 +429,7 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
-        public void bleConnect(String address) {
-            if (btAdapter == null || !btAdapter.isEnabled()) { js("window.__bleState && window.__bleState('bt_off')"); return; }
-            BluetoothDevice device = btAdapter.getRemoteDevice(address);
-            if (bleGatt != null) { try { bleGatt.disconnect(); } catch (Exception ignored) {} }
-            bleGatt = device.connectGatt(MainActivity.this, false, gattCallback, BluetoothDevice.TRANSPORT_LE);
-        }
-
-        @JavascriptInterface
-        public void bleWrite(String hex) {
-            if (writeChar == null || bleGatt == null) { js("window.__bleState && window.__bleState('not_ready')"); return; }
-            writeQueue.add(hexToBytes(hex));
-            drainWrite();
-        }
-
-        @JavascriptInterface
-        public void bleDisconnect() {
-            if (bleGatt != null) { try { bleGatt.disconnect(); } catch (Exception ignored) {} }
-        }
-
-        @JavascriptInterface
         public void vibrate(int ms) { MainActivity.this.vibrate(ms); }
 
-        @JavascriptInterface
-        public void openUrl(String url) {
-            try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))); } catch (Exception ignored) {}
-        }
     }
 }
