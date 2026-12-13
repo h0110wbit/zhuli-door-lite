@@ -910,19 +910,70 @@ function loadLocks() {
 }
 
 /* ============ 开门记录 ============ */
+var HISTORY_CH = { 0: '未知', 1: '蓝牙', 2: 'NFC', 3: '密码', 4: 'IC卡' };
+var HISTORY_RES = { 1: '成功', 2: '失败', 3: '拒绝' };
+var historyFilter = null;   // null=全部, 1=成功, 2=失败
+function pad2(n) { return (n < 10 ? '0' : '') + n; }
+function fmtDT(d) {
+  return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()) +
+    ' ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes()) + ':' + pad2(d.getSeconds());
+}
 function viewHistory() {
   appEl.innerHTML =
-    topbar('开门记录', true) + '<div class="page"><div id="log-list"><div class="empty">加载中…</div></div></div>';
-  API.get(API.EP.history, {}).then(function (list) {
-    list = list || [];
-    document.getElementById('log-list').innerHTML = list.length ? list.map(function (g) {
-      return '<div class="log-item"><div class="dot' + (g.result ? '' : ' fail') + '"></div>' +
-        '<div class="log-info"><div class="log-t1">' + (g.result ? '开门成功' : '开门失败') + ' · ' + esc(g.method || '') + '</div>' +
-        '<div class="log-t2">' + esc(g.device_name || '') + '</div></div>' +
-        '<div class="log-time">' + fmtTime(g.create_time || Date.now()) + '</div></div>';
-    }).join('') : '<div class="empty">暂无记录</div>';
-  }).catch(function () {
-    document.getElementById('log-list').innerHTML = '<div class="empty">加载失败</div>';
+    topbar('开门记录', true) +
+    '<div class="page">' +
+    '  <div class="seg" style="margin-top:8px">' +
+    '    <button class="seg-btn' + (historyFilter === null ? ' on' : '') + '" onclick="setHistoryFilter(null)">全部</button>' +
+    '    <button class="seg-btn' + (historyFilter === 1 ? ' on' : '') + '" onclick="setHistoryFilter(1)">开门成功</button>' +
+    '    <button class="seg-btn' + (historyFilter === 2 ? ' on' : '') + '" onclick="setHistoryFilter(2)">开门失败</button>' +
+    '  </div>' +
+    '  <div id="log-list"><div class="empty">加载中…</div></div>' +
+    '</div>';
+  loadHistory();
+}
+function setHistoryFilter(v) {
+  historyFilter = v;
+  render();
+}
+function loadHistory() {
+  var listEl = document.getElementById('log-list');
+  if (!listEl) return;
+  var staffId = API.userId || localStorage.getItem('zl_user_id') || '';
+  if (!staffId) {
+    listEl.innerHTML = '<div class="empty">缺少用户信息，请退出后重新登录</div>';
+    return;
+  }
+  var end = new Date();
+  var begin = new Date(end.getTime() - 90 * 24 * 3600 * 1000);   // 近 90 天
+  var params = {
+    page_index: 1, page_size: 9999,
+    staff_id: staffId,
+    access_start_time: fmtDT(new Date(begin.getFullYear(), begin.getMonth(), begin.getDate(), 0, 0, 0)),
+    access_end_time: fmtDT(new Date(end.getFullYear(), end.getMonth(), end.getDate(), 23, 59, 59))
+  };
+  if (historyFilter !== null) params.access_result = historyFilter;
+
+  API.get(API.EP.history, params).then(function (data) {
+    var rows = (data && data.rows) || [];
+    if (!rows.length) {
+      listEl.innerHTML = '<div class="empty">暂无开门记录</div>';
+      return;
+    }
+    listEl.innerHTML = rows.map(function (g) {
+      var res = Number(g.access_result);
+      var ch = Number(g.access_channel);
+      var cls = res === 1 ? '' : (res === 3 ? ' warn' : ' fail');
+      var resText = HISTORY_RES[res] || '未知';
+      var chText = HISTORY_CH[ch] || '未知';
+      var time = String(g.access_time || '').replace('T', ' ').replace(/:\d\d$/, '');
+      return '<div class="log-item"><div class="dot' + cls + '"></div>' +
+        '<div class="log-info"><div class="log-t1">使用' + esc(chText) + '开门 ' + esc(resText) + '</div>' +
+        '<div class="log-t2">' + (g.device_name ? esc(g.device_name) : '寝室门锁') + '</div></div>' +
+        '<div class="log-time">' + esc(time) + '</div></div>';
+    }).join('');
+  }).catch(function (e) {
+    listEl.innerHTML = '<div class="empty">加载失败：' + esc((e && e.msg) || '网络错误') + '</div>' +
+      '<button class="btn plain" style="margin-top:10px" onclick="loadHistory()">重试</button>';
   });
 }
 
