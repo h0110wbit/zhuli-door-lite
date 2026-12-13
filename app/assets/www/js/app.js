@@ -140,7 +140,7 @@ function doLogin() {
         return;
       }
       dbg('登录成功，正在保存会话…');
-      ['zl_dorm_cache', 'zl_project_server', 'zl_server_appid', 'zl_appsecret', 'zl_session_secret'].forEach(function (k) { localStorage.removeItem(k); });
+      ['zl_dorm_cache', 'zl_project_server', 'zl_server_appid', 'zl_server_id', 'zl_appsecret', 'zl_session_secret'].forEach(function (k) { localStorage.removeItem(k); });
       Object.keys(localStorage).forEach(function (k) { if (k.indexOf('zl_chainkey_') === 0) localStorage.removeItem(k); });
       var data = API.decodeData(o);
       var dataObj = (data && typeof data === 'object' && !Array.isArray(data)) ? data : {};
@@ -163,6 +163,7 @@ function doLogin() {
           localStorage.setItem('zl_project_server', si.server_addr);
         }
         if (si.server_appid) localStorage.setItem('zl_server_appid', si.server_appid);
+        if (si.server_id) localStorage.setItem('zl_server_id', si.server_id);
         if (si.appsecret) localStorage.setItem('zl_appsecret', si.appsecret);
         if (si.session_secret) localStorage.setItem('zl_session_secret', si.session_secret);
       }
@@ -191,7 +192,7 @@ function saveSession(data) {
   data = data || {};
   var token = data.platform_token || data.token || '';
   if (!token) throw { msg: '登录异常：服务器未返回凭证' };
-  ['zl_dorm_cache', 'zl_project_server', 'zl_server_appid', 'zl_appsecret', 'zl_session_secret'].forEach(function (k) { localStorage.removeItem(k); });
+  ['zl_dorm_cache', 'zl_project_server', 'zl_server_appid', 'zl_server_id', 'zl_appsecret', 'zl_session_secret'].forEach(function (k) { localStorage.removeItem(k); });
   Object.keys(localStorage).forEach(function (k) { if (k.indexOf('zl_chainkey_') === 0) localStorage.removeItem(k); });
   API.token = token;
   localStorage.setItem('zl_token', token);
@@ -208,6 +209,7 @@ function saveSession(data) {
   if (si) {
     if (si.server_addr) { API.projectServer = si.server_addr; localStorage.setItem('zl_project_server', si.server_addr); }
     if (si.server_appid) localStorage.setItem('zl_server_appid', si.server_appid);
+    if (si.server_id) localStorage.setItem('zl_server_id', si.server_id);
     if (si.appsecret) localStorage.setItem('zl_appsecret', si.appsecret);
     if (si.session_secret) localStorage.setItem('zl_session_secret', si.session_secret);
     if (si.projectname) localStorage.setItem('zl_project_name', si.projectname);
@@ -921,6 +923,7 @@ function bindProject(pid) {
       localStorage.setItem('zl_project_server', si.server_addr);
     }
     if (si.server_appid) localStorage.setItem('zl_server_appid', si.server_appid);
+    if (si.server_id) localStorage.setItem('zl_server_id', si.server_id);
     if (si.appsecret) localStorage.setItem('zl_appsecret', si.appsecret);
     if (si.session_secret) localStorage.setItem('zl_session_secret', si.session_secret);
     localStorage.setItem('zl_project_name', si.projectname || '');
@@ -1124,7 +1127,7 @@ function nfcDiag() {
 function logout() {
   confirmDlg('退出登录', '确定退出当前账号？').then(function (ok) {
     if (!ok) return;
-    ['zl_token', 'zl_dorm_cache', 'zl_project_server', 'zl_server_appid', 'zl_appsecret',
+    ['zl_token', 'zl_dorm_cache', 'zl_project_server', 'zl_server_appid', 'zl_server_id', 'zl_appsecret',
       'zl_session_secret', 'zl_user_id', 'zl_id_code', 'zl_project_name'].forEach(function (k) {
       localStorage.removeItem(k);
     });
