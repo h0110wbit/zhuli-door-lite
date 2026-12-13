@@ -537,16 +537,19 @@ public class MainActivity extends Activity {
                 js("window.__bleUnlockCb && window.__bleUnlockCb({ok:false,code:-1,msg:'参数错误'})");
                 return;
             }
+            final int[] seq = {0};
             DoorBle.unlock(MainActivity.this, devId, pid, cid, chainKeyHex, mac, new DoorBle.Listener() {
                 @Override public void onProgress(String msg) {
                     js("window.__bleProgress && window.__bleProgress(" + org.json.JSONObject.quote(msg) + ")");
                 }
+                @Override public void onSeq(int s) { seq[0] = s; }
                 @Override public void onResult(boolean ok, int code, String msg, String newKey) {
                     try {
                         org.json.JSONObject o = new org.json.JSONObject();
                         o.put("ok", ok);
                         o.put("code", code);
                         o.put("msg", msg == null ? "" : msg);
+                        if (seq[0] > 0) o.put("seq", seq[0]);
                         if (newKey != null) o.put("newKey", newKey);
                         js("window.__bleUnlockCb && window.__bleUnlockCb(" + o + ")");
                     } catch (Exception ignored) {}

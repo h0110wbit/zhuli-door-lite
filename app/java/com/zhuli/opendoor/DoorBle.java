@@ -39,6 +39,8 @@ public class DoorBle {
     public interface Listener {
         void onProgress(String msg);
         void onResult(boolean ok, int code, String msg, String newKey);
+        /** 0x78 响应里的流水号，用于开门记录上报（原版同样回传） */
+        default void onSeq(int seq) {}
     }
 
     private static final String TAG = "DoorBle";
@@ -58,10 +60,16 @@ public class DoorBle {
     private static final int RESP_RECHAIN_KEY = 118;
     private static final int RESP_PACK_READ = 119;
     private static final int RESP_CHAIN_KEY = 120;
+    /* 门锁对下发帧本身的拒绝：0xF0 数据 CRC 错、0xF1 未知命令（原版同样单列） */
+    private static final int RESP_CRC_ERROR = 240;
+    private static final int RESP_UNKNOWN_CMD = 241;
 
     private static final int ERR_SUCCESS = 0;
+    private static final int ERR_USER_DELETED = 12;
+    private static final int ERR_PROJECT_MISMATCH = 14;
     private static final int ERR_DOOR_ALREADY_OPEN = 23;
-    private static final int ERR_EXPIRED_BUT_OPEN = 24;
+    private static final int ERR_EXPIRED = 24;
+    private static final int ERR_OFFLINE_EXHAUSTED = 25;
     private static final int ERR_NEED_UPDATE_KEY = 27;
 
     private static final int[] FIXED_KEY = {
@@ -234,6 +242,7 @@ public class DoorBle {
         boolean ok;            // 数据有效
         int cmd;
         int code = -1;
+        int seq;
         boolean success;       // 业务成功
         boolean doorOpen;
         boolean needUpdateKey;
@@ -254,6 +263,15 @@ public class DoorBle {
         System.arraycopy(raw, 3, payload, 0, 16);
         int expectCrc = raw[19] & 0xFF;
         byte[] dec = rc4(payload, deriveDeviceKey(deviceId));
+        /* 先看门锁是否直接拒绝了这一帧（0xF0 / 0xF1），此时内容不参与校验 */
+        if (r.cmd == RESP_CRC_ERROR) {
+            r.ok = true; r.code = 1; r.error = "门锁回报：数据 CRC 错误";
+            return r;
+        }
+        if (r.cmd == RESP_UNKNOWN_CMD) {
+            r.ok = true; r.code = 255; r.error = "门锁回报：未知命令";
+            return r;
+        }
         int actual = crc8(dec);
         if (actual != expectCrc) { r.error = "CRC校验失败(" + actual + "/" + expectCrc + ")"; return r; }
         r.ok = true;
@@ -282,6 +300,7 @@ public class DoorBle {
                 break;
             case RESP_CHAIN_KEY:
                 r.code = dec[0] & 0xFF;
+                r.seq = dec[4] & 0xFF;
                 r.doorOpen = r.code == ERR_DOOR_ALREADY_OPEN;
                 r.success = r.code == ERR_SUCCESS || r.doorOpen;
                 r.needUpdateKey = r.code == ERR_NEED_UPDATE_KEY;
@@ -294,28 +313,33 @@ public class DoorBle {
         return r;
     }
 
+    /** 蓝牙错误码表（与原版 hooks 里 BLE 的码表一致，注意与 NFC 的 0~15 编号不同） */
     public static String codeText(int code) {
         switch (code) {
             case 0: return "成功";
-            case 1: return "设备已被占用";
-            case 2: return "数据CRC校验错误";
-            case 3: return "生成随机密钥失败";
-            case 4: return "用户凭证保存失败";
-            case 5: return "开锁交换密钥失败";
-            case 6: return "解密随机密钥失败";
-            case 7: return "未找到用户信息";
-            case 8: return "钥匙类型不匹配";
-            case 9: return "管理员随机数不匹配";
-            case 10: return "门锁状态已打开";
-            case 11: return "凭证已过有效期";
-            case 12: return "离线次数已用完";
-            case 13: return "用户凭证更新失败";
-            case 14: return "用户已删除";
-            case 15: return "项目ID不一致";
-            case 23: return "门锁已打开";
-            case 24: return "凭证脱链，需要刷新";
+            case 1: return "数据CRC校验错误";
+            case 2: return "随机数错误，请重新握手";
+            case 3: return "设备已被占用";
+            case 4: return "保存消费数据到Flash失败";
+            case 5: return "没有历史账单";
+            case 6: return "无流量，已关阀";
+            case 7: return "没有设置密钥";
+            case 12: return "用户已删除";
+            case 13: return "随机数校验失败";
+            case 14: return "项目ID不一致";
+            case 16: return "生成随机密钥失败";
+            case 17: return "用户凭证保存失败";
+            case 18: return "开锁交换密钥失败";
+            case 19: return "解密随机密钥失败";
+            case 20: return "未找到用户信息";
+            case 21: return "钥匙类型不匹配";
+            case 22: return "管理员随机数不匹配";
+            case 23: return "门锁状态已打开";
+            case 24: return "已过有效期";
             case 25: return "离线次数已用完";
-            case 27: return "需要更新密钥";
+            case 26: return "用户凭证更新失败";
+            case 27: return "需要更新开锁密钥";
+            case 255: return "未知命令";
             default: return "错误码 " + code;
         }
     }
@@ -410,6 +434,7 @@ public class DoorBle {
                 l.onProgress("开锁中…");
                 Parsed u = s.exchange(buildUnlock(deviceId));
                 if (u == null) { l.onResult(false, -1, "开锁命令无响应", null); return; }
+                if (u.ok) l.onSeq(u.seq);
 
                 if (u.success) {
                     l.onResult(true, u.code, u.doorOpen ? "门已打开" : "开门成功", null);
@@ -421,11 +446,11 @@ public class DoorBle {
                     l.onResult(true, u.code, "开门成功", newKey);
                     return;
                 }
-                if (u.code == 24 || u.code == 25) {
+                if (u.code == ERR_EXPIRED || u.code == ERR_OFFLINE_EXHAUSTED) {
                     l.onResult(false, u.code, codeText(u.code), null);
                     return;
                 }
-                l.onResult(false, u.code, "开锁失败: " + codeText(u.code), null);
+                l.onResult(false, u.code, "开锁失败: " + (u.error != null ? u.error : codeText(u.code)), null);
             } catch (Exception e) {
                 Log.e(TAG, "unlock error", e);
                 l.onResult(false, -1, String.valueOf(e.getMessage()), null);
@@ -469,7 +494,7 @@ public class DoorBle {
             try {
                 ScanSettings st = new ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build();
                 scanner.startScan(new ArrayList<android.bluetooth.le.ScanFilter>(), st, cb);
-                found.await(6, TimeUnit.SECONDS);
+                found.await(15, TimeUnit.SECONDS);
             } catch (Exception e) {
                 Log.w(TAG, "scan fail: " + e);
             } finally {

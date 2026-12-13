@@ -579,8 +579,8 @@ function openViaBle(deviceId, isRetry) {
           }
         }
         if (r.ok) { resolve(r); return; }
-        // 14/15/24/25：门锁不认凭证 → 先试「在线开门」（服务器下发指令，可重建凭证）
-        if ((r.code === 14 || r.code === 15 || r.code === 24 || r.code === 25) && !isRetry) {
+        // 12(用户已删除) / 14(项目ID不一致) / 24(已过有效期) / 25(离线次数用完)：门锁不认凭证 → 先试「在线开门」
+        if ((r.code === 12 || r.code === 14 || r.code === 24 || r.code === 25) && !isRetry) {
           openStep('离线凭证失效，正在尝试在线开门…');
           onlineOpen(deviceId).then(resolve).catch(function () {
             openStep('在线开门失败，刷新凭证后重试…');
@@ -693,19 +693,58 @@ function cycleUnlockMode() {
 function openStep(msg) {
   openTip((openMethod && openMethod !== '演示' ? '【' + openMethod + '】' : '') + msg);
 }
+/* ---- 开门记录上报（对应原版 /webapi/v1/door_lock/access/create，POST 表单）----
+   渠道：1 蓝牙 / 2 NFC；结果：1 成功 / 2 失败；sequence 取自门锁响应 */
+function clientInfoB64() {
+  try {
+    var ua = navigator.userAgent || '';
+    var ver = ua.match(/Android[\s\/]([\d.]+)/);
+    var model = (ua.match(/;\s*([^;)]+?)\s+Build\//) || [])[1] || 'android';
+    var info = {
+      appVersion: hasNative() ? window.ZlNative.appVersion() : 'web',
+      systemType: 'android',
+      systemVersion: ver ? ver[1] : '',
+      deviceModel: model
+    };
+    return btoa(unescape(encodeURIComponent(JSON.stringify(info))));
+  } catch (e) { return ''; }
+}
+function reportOpen(deviceId, channel, seq, ok, reason) {
+  var lock = null;
+  var items = (API.dorm && API.dorm.items) || [];
+  for (var i = 0; i < items.length; i++) {
+    if (String(items[i].deviceId) === String(deviceId)) { lock = items[i]; break; }
+  }
+  var d = new Date();
+  var params = {
+    device_id: deviceId,
+    access_time: d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()) +
+      ' ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes()) + ':' + pad2(d.getSeconds()),
+    credential_id: (lock && (lock.credentialId || lock.credential_id)) || -1,
+    access_result: ok ? 1 : 2,
+    access_channel: channel,
+    sequence: seq || 0,
+    base64_client_info: clientInfoB64()
+  };
+  if (!ok && reason) params.fail_reason = String(reason).slice(0, 120);
+  API.postForm(API.EP.uploadOpen, params).catch(function () {});
+}
 var lastOpenDeviceId = null;
 function altOpenBle() {
   if (!lastOpenDeviceId) return;
   var btn = document.getElementById('alt-ble');
   if (btn) btn.style.display = 'none';
-  openViaBle(lastOpenDeviceId).then(function () {
+  openViaBle(lastOpenDeviceId).then(function (res) {
     vibr(300);
     setBtnState('success', '已开门');
     openStep('门锁已打开，请及时进入');
+    reportOpen(lastOpenDeviceId, 1, (res && res.seq) || 0, true);
     setTimeout(render, 2600);
   }).catch(function (e) {
     setBtnState('fail', '开门失败');
-    openStep((e && (e.msg || e.message)) || '蓝牙开门失败');
+    var msg = (e && (e.msg || e.message)) || '蓝牙开门失败';
+    openStep(msg);
+    reportOpen(lastOpenDeviceId, 1, (e && e.seq) || 0, false, msg);
   });
 }
 function openLock(deviceId) {
@@ -757,11 +796,11 @@ function openLock(deviceId) {
     return;
   }
 
-  p.then(function () {
+  p.then(function (res) {
     vibr(300);
     setBtnState('success', '已开门');
     openStep('门锁已打开，请及时进入');
-    API.post(API.EP.uploadOpen, { device_id: deviceId, result: true }).catch(function () {});
+    reportOpen(deviceId, openMethod === 'NFC' ? 2 : 1, (res && res.seq) || 0, true);
     setTimeout(render, 2600);
   }).catch(function (e) {
     setBtnState('fail', '开门失败');
@@ -774,6 +813,9 @@ function openLock(deviceId) {
       }
     }
     openTip(msg || '请将手机靠近门锁后重试');
+    if (openMethod === 'NFC' || openMethod === '蓝牙') {
+      reportOpen(deviceId, openMethod === 'NFC' ? 2 : 1, (e && e.seq) || 0, false, msg);
+    }
   });
 }
 /* NFC 开门：本地构造 0xB1 指令，NfcA 裸帧直传（移植自开源验证实现） */
