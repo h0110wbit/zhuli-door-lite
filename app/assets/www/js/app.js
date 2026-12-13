@@ -506,7 +506,7 @@ function getCredential(deviceId) {
     try { return Promise.resolve(pick(API.dorm.items)); } catch (e) {}
   }
   return fetchDorm().then(function (d) { return pick(d.items); }).catch(function () {
-    return API.get(API.EP.credentials, {}).then(function (list) {
+    return API.get(API.EP.credentials, { device_id: deviceId }).then(function (list) {
       list = list || [];
       if (list.rows) list = list.rows;
       var item = null;
@@ -557,6 +557,98 @@ function onlineOpen(deviceId) {
           return d;
         });
       });
+    });
+  });
+}
+
+/* ---- 数字钥匙激活（对齐原版 activate 页：蓝牙链路）----
+   ① credential/create 生成钥匙 → ② command/create 取指令包 →
+   ③ 蓝牙下发 → ④ command/parse 回传响应，服务端可能继续下发新包，直到返回 chainKey */
+function randKeyValue() {
+  var v = String(Math.floor(Math.random() * 1000000));
+  while (v.length < 6) v = '0' + v;
+  return v;
+}
+function createCredential(deviceId) {
+  return API.postForm(API.EP.createCredential, {
+    device_id: deviceId, type: 3, value: randKeyValue()
+  }).then(function (d) {
+    var id = d && (d.id || d.credential_id || (d.data && d.data.id));
+    if (!id) throw { msg: '创建数字钥匙失败：服务端未返回 credential_id' };
+    return id;
+  });
+}
+function bleSendPacketsOnce(deviceId, mac, packets) {
+  return new Promise(function (resolve, reject) {
+    var done = false;
+    window.__blePacketsCb = function (r) {
+      if (done) return;
+      done = true;
+      window.__blePacketsCb = null;
+      if (!r || !r.ok) { reject({ msg: (r && r.msg) || '激活指令下发失败' }); return; }
+      resolve(r.msg || '');
+    };
+    try { window.ZlNative.bleSendPackets(String(deviceId), mac || '', packets.join(',')); }
+    catch (e) { done = true; reject({ msg: '蓝牙调用失败: ' + e }); return; }
+    setTimeout(function () { if (!done) { done = true; reject({ msg: '激活指令超时（30秒）' }); } }, 30000);
+  });
+}
+function splitPackets(payload) {
+  return String(payload || '').split(',').map(function (x) { return x.trim(); }).filter(Boolean);
+}
+function activateKeyBle(deviceId, mac, credId) {
+  var round = 0;
+  function roundTrip(id, packets) {
+    round++;
+    if (round > 8) return Promise.reject({ msg: '激活轮次过多，已中止' });
+    toast('激活中…第 ' + round + ' 轮');
+    return bleSendPacketsOnce(deviceId, mac, packets).then(function (responses) {
+      return API.postForm(API.EP.commandParse, {
+        device_id: deviceId, command: 1, credential_id: id, type: 'ble', payload: responses
+      });
+    }).then(function (r) {
+      if (r && r.code && r.credential_id) return { chainKey: r.code, credentialId: r.credential_id };
+      var next = splitPackets(r && r.payload);
+      if (next.length) return roundTrip(id, next);
+      throw { msg: '激活失败：服务端未返回钥匙' };
+    });
+  }
+  return API.get(API.EP.nfcCommandCreate, {
+    device_id: deviceId, command: 1, credential_id: credId, type: 'ble'
+  }).then(function (d) {
+    var packets = splitPackets(d && d.payload);
+    if (!packets.length) throw { msg: '服务端未返回激活指令' };
+    return roundTrip(credId, packets);
+  });
+}
+/* 设置页「添加数字钥匙」入口：旧钥匙可能已被删除，失败则新建一把重试 */
+function activateKey() {
+  var lock = (API.dorm && API.dorm.items && API.dorm.items[0]) || curLock;
+  if (!lock) return toast('请先绑定寝室');
+  if (!hasNative() || !window.ZlNative.bleUnlock) return toast('当前版本不支持激活');
+  if (!window.ZlNative.bleEnabled()) return toast('请先打开蓝牙');
+  var deviceId = lock.deviceId;
+  confirmDlg('添加数字钥匙', '请靠近门锁并保持蓝牙开启，过程中门锁会播报「钥匙添加成功」。继续？').then(function (ok) {
+    if (!ok) return;
+    toast('准备激活…');
+    var run = function (id) { return activateKeyBle(deviceId, lock.mac, id); };
+    var p = lock.credentialId
+      ? run(lock.credentialId).catch(function () { return createCredential(deviceId).then(run); })
+      : createCredential(deviceId).then(run);
+    p.then(function (r) {
+      localStorage.setItem('zl_chainkey_' + deviceId, r.chainKey);
+      if (API.dorm && API.dorm.items) {
+        API.dorm.items.forEach(function (it) {
+          if (String(it.deviceId) === String(deviceId)) {
+            it.chainKey = r.chainKey;
+            it.credentialId = r.credentialId;
+          }
+        });
+      }
+      toast('钥匙添加成功，可以开门了');
+      render();
+    }).catch(function (e) {
+      toast((e && (e.msg || e.message)) || '激活失败');
     });
   });
 }
@@ -887,7 +979,8 @@ function searchProjects() {
   var name = document.getElementById('q-name').value.trim();
   if (!name) return toast('请输入学校名称');
   bdbg('正在搜索「' + name + '」…');
-  dualGet(API.EP.projectList, { name: name, id: '', is_hide: '' }).then(function (data) {
+  var usertype = (API.userInfo && API.userInfo.usertype != null) ? API.userInfo.usertype : '';
+  dualGet(API.EP.projectList, { name: name, id: '', is_hide: usertype }).then(function (data) {
     var list = (data && data.projects) || [];
     bdbg('找到 ' + ((data && data.count) || list.length) + ' 个项目');
     document.getElementById('project-list').innerHTML = list.length ? list.map(function (p) {
@@ -927,6 +1020,12 @@ function bindProject(pid) {
     if (si.appsecret) localStorage.setItem('zl_appsecret', si.appsecret);
     if (si.session_secret) localStorage.setItem('zl_session_secret', si.session_secret);
     localStorage.setItem('zl_project_name', si.projectname || '');
+    /* 换绑项目：旧学校的寝室缓存与链码必须清掉，否则会拿旧凭证开新门锁 */
+    localStorage.removeItem('zl_dorm_cache');
+    Object.keys(localStorage).forEach(function (k) {
+      if (k.indexOf('zl_chainkey_') === 0) localStorage.removeItem(k);
+    });
+    API.dorm = null;
     bdbg('绑定成功！项目服务器: ' + (si.server_addr || '').replace('https://', ''));
     toast('绑定成功');
     loadLocks();
@@ -1064,6 +1163,10 @@ function viewSettings() {
     '      <div class="g-main"><div class="g-label">重新同步门锁凭证</div>' +
     '      <div class="g-sub">门锁提示「用户已删除 / 凭证失效」时使用，需靠近门锁</div></div>' +
     '      <button class="g-action" style="background:var(--primary-soft);color:var(--primary)" onclick="resyncLock()">同步</button></div>' +
+    '    <div class="g-row"><div class="g-icon gray">&#128273;</div>' +
+    '      <div class="g-main"><div class="g-label">添加数字钥匙</div>' +
+    '      <div class="g-sub">凭证已被删除、或新绑定寝室没有钥匙时使用，需靠近门锁并开启蓝牙</div></div>' +
+    '      <button class="g-action" style="background:var(--primary-soft);color:var(--primary)" onclick="activateKey()">激活</button></div>' +
     '    <div class="g-row"><div class="g-icon gray">&#128241;</div>' +
     '      <div class="g-main"><div class="g-label">NFC 标签诊断</div>' +
     '      <div class="g-sub">把手机贴到门锁感应区后点「查看」，确认标签是否被识别</div></div>' +
