@@ -24,6 +24,7 @@ import android.nfc.Tag;
 import android.nfc.tech.IsoDep;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.SystemClock;
 import android.os.VibrationEffect;
 import android.util.Log;
 import android.os.Vibrator;
@@ -53,6 +54,9 @@ public class MainActivity extends Activity {
     private WebView webView;
     private NfcAdapter nfcAdapter;
     private volatile Tag pendingTag;
+    /** 标签发现时间（elapsedRealtime），用于判断标签是否已离开 */
+    private volatile long pendingTagAt = 0;
+    private static final long TAG_TTL_MS = 8000;   // 标签 8 秒内有效，兼顾“先贴卡再按按钮”
 
     // BLE
     private BluetoothAdapter btAdapter;
@@ -129,17 +133,29 @@ public class MainActivity extends Activity {
 
     private void handleNfcIntent(Intent intent) {
         if (intent != null && NfcAdapter.ACTION_TAG_DISCOVERED.equals(intent.getAction())) {
-            pendingTag = intent.getParcelableExtra(NfcAdapter.EXTRA_TAG);
+            Tag tag = intent.getParcelableExtra(NfcAdapter.EXTRA_TAG);
+            /* 只认门锁标签（UID 以 ASCII "XN-" 开头），校园卡/公交卡不参与开门 */
+            if (tag != null && DoorNfc.deviceIdFromUid(tag.getId()) != null) {
+                pendingTag = tag;
+                pendingTagAt = SystemClock.elapsedRealtime();
+            }
         }
     }
 
     /* NFC 读卡回调（ReaderMode）：界面在前台时任何 NfcA 标签都会回调到这里。
-       实测前台 Intent 分发在部分机型收不到标签，ReaderMode 更可靠。 */
+       实测前台 Intent 分发在部分机型收不到标签，ReaderMode 更可靠。
+       注意：必须按 UID 过滤，否则任何一张 NFC 卡都会被当成门锁标签。 */
     private final NfcAdapter.ReaderCallback nfcReaderCallback = new NfcAdapter.ReaderCallback() {
         @Override
         public void onTagDiscovered(Tag tag) {
+            byte[] uid = tag.getId();
+            if (DoorNfc.deviceIdFromUid(uid) == null) {
+                Log.d("NFC", "ignore non-lock tag: " + bytesToHex(uid));
+                return;
+            }
             pendingTag = tag;
-            Log.d("NFC", "tag discovered: " + bytesToHex(tag.getId()));
+            pendingTagAt = SystemClock.elapsedRealtime();
+            Log.d("NFC", "lock tag discovered: " + bytesToHex(uid));
             vibrate(40);
         }
     };
@@ -202,7 +218,12 @@ public class MainActivity extends Activity {
 
     private void vibrate(int ms) {
         Vibrator v = (Vibrator) getSystemService(VIBRATOR_SERVICE);
-        if (v != null) v.vibrate(VibrationEffect.createOneShot(ms, VibrationEffect.DEFAULT_AMPLITUDE));
+        if (v == null) return;
+        if (Build.VERSION.SDK_INT >= 26) {
+            v.vibrate(VibrationEffect.createOneShot(ms, VibrationEffect.DEFAULT_AMPLITUDE));
+        } else {
+            v.vibrate(ms);   // API 24/25 没有 VibrationEffect，直接走老的 vibrate(long)
+        }
     }
 
     private static String bytesToHex(byte[] bytes) {
@@ -375,7 +396,9 @@ public class MainActivity extends Activity {
         public boolean nfcEnabled() { return nfcAdapter != null && nfcAdapter.isEnabled(); }
 
         @JavascriptInterface
-        public boolean nfcTagPresent() { return pendingTag != null; }
+        public boolean nfcTagPresent() {
+            return pendingTag != null && (SystemClock.elapsedRealtime() - pendingTagAt) < TAG_TTL_MS;
+        }
 
         @JavascriptInterface
         public String nfcTagId() {
@@ -468,7 +491,7 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
-        public void clearNfcTag() { pendingTag = null; }
+        public void clearNfcTag() { pendingTag = null; pendingTagAt = 0; }
 
         /* ---- BLE ---- */
         @JavascriptInterface

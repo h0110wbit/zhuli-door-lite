@@ -460,12 +460,14 @@ function setBindHint() {
 function openMain() {
   if (nfcWaitTimer) {
     cancelNfcWait();
+    openingDoor = false;
     setBtnState('', '开 门');
     openTip('');
     renderModeIndicator();
     toast('已取消等待贴卡');
     return;
   }
+  if (openingDoor) { toast('正在开门，请稍候'); return; }
   var id = curLock && (curLock.deviceId || curLock.device_id || curLock.id);
   if (!id) {
     toast('未找到门锁，请先绑定寝室');
@@ -824,17 +826,23 @@ function reportOpen(deviceId, channel, seq, ok, reason) {
   API.postForm(API.EP.uploadOpen, params).catch(function () {});
 }
 var lastOpenDeviceId = null;
+/* 开门互斥：连点会并发建两条 GATT，且 __bleUnlockCb 是单槽会被后者覆盖 */
+var openingDoor = false;
 function altOpenBle() {
   if (!lastOpenDeviceId) return;
+  if (openingDoor) { toast('正在开门，请稍候'); return; }
+  openingDoor = true;
   var btn = document.getElementById('alt-ble');
   if (btn) btn.style.display = 'none';
   openViaBle(lastOpenDeviceId).then(function (res) {
+    openingDoor = false;
     vibr(300);
     setBtnState('success', '已开门');
     openStep('门锁已打开，请及时进入');
     reportOpen(lastOpenDeviceId, 1, (res && res.seq) || 0, true);
     setTimeout(render, 2600);
   }).catch(function (e) {
+    openingDoor = false;
     setBtnState('fail', '开门失败');
     var msg = (e && (e.msg || e.message)) || '蓝牙开门失败';
     openStep(msg);
@@ -842,6 +850,8 @@ function altOpenBle() {
   });
 }
 function openLock(deviceId) {
+  if (openingDoor) { toast('正在开门，请稍候'); return; }
+  openingDoor = true;
   vibr(30);
   cancelNfcWait();
   lastOpenDeviceId = deviceId;
@@ -887,16 +897,19 @@ function openLock(deviceId) {
     setMethodChip('未就绪', 'off');
     openTip(nfcSupported ? '蓝牙未开启且 NFC 未启用，请在系统设置中开启任一方式后重试'
                         : '蓝牙未开启，请打开手机蓝牙后重试');
+    openingDoor = false;
     return;
   }
 
   p.then(function (res) {
+    openingDoor = false;
     vibr(300);
     setBtnState('success', '已开门');
     openStep('门锁已打开，请及时进入');
     reportOpen(deviceId, openMethod === 'NFC' ? 2 : 1, (res && res.seq) || 0, true);
     setTimeout(render, 2600);
   }).catch(function (e) {
+    openingDoor = false;
     setBtnState('fail', '开门失败');
     var msg = (e && (e.msg || e.message)) || '';
     if (openMethod === 'NFC') {
