@@ -4,6 +4,9 @@ app/build/
 # 打包出来的 APK 走 GitHub Releases，不进仓库
 *.apk
 
+# 原版 App 解包参考（含 APK、加固 dex 与 3000+ 前端文件，体积过大，仅本地参考）
+reference/
+
 # 系统与编辑器
 .DS_Store
 Thumbs.db
