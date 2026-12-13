@@ -661,15 +661,15 @@ function effectiveMethod() {
   var bleOk = hasNative() && window.ZlNative.bleSupported() && window.ZlNative.bleEnabled();
   if (pref === 'nfc') {
     if (nfcOk) return { m: 'nfc', text: 'NFC 开门 · 贴近门锁' };
-    return bleOk ? { m: 'ble', text: 'NFC 不可用 · 自动用蓝牙' } : { m: 'remote', text: 'NFC/蓝牙均不可用' };
+    return bleOk ? { m: 'ble', text: 'NFC 不可用 · 自动用蓝牙' } : { m: 'off', text: '蓝牙未开启 · 无法开门' };
   }
   if (pref === 'ble') {
     if (bleOk) return { m: 'ble', text: '蓝牙开门 · 靠近门锁' };
-    return nfcOk ? { m: 'nfc', text: '蓝牙不可用 · 自动用 NFC' } : { m: 'remote', text: '蓝牙/NFC 均不可用' };
+    return nfcOk ? { m: 'nfc', text: '蓝牙不可用 · 自动用 NFC' } : { m: 'off', text: '蓝牙未开启 · 无法开门' };
   }
   if (bleOk) return { m: 'ble', text: '自动 · 蓝牙优先' };
-  if (nfcOk) return { m: 'nfc', text: '自动 · NFC' };
-  return { m: 'remote', text: '远程开门' };
+  if (nfcOk) return { m: 'nfc', text: '自动 · 蓝牙不可用，走 NFC' };
+  return { m: 'off', text: '蓝牙未开启 · 请开启蓝牙' };
 }
 function renderModeIndicator() {
   var chip = document.getElementById('open-method');
@@ -722,10 +722,16 @@ function openLock(deviceId) {
   var tagPresent = nfcEnabled && window.ZlNative.nfcTagPresent();
 
   var pref = getUnlockPref();
-  var useNfc = (pref === 'nfc' && nfcEnabled) || (pref !== 'nfc' && !bleAvailable && tagPresent);
-  var p;
+  var method;
+  if (pref === 'nfc') {
+    method = nfcEnabled ? 'nfc' : (bleAvailable ? 'ble' : 'none');
+  } else {
+    /* 自动 / 蓝牙：蓝牙优先，蓝牙不可用则降级到完整 NFC 流程（等待贴卡） */
+    method = bleAvailable ? 'ble' : (nfcEnabled ? 'nfc' : 'none');
+  }
 
-  if (useNfc) {
+  var p;
+  if (method === 'nfc') {
     setMethodChip('NFC', 'nfc');
     if (tagPresent) {
       openStep('正在与门锁 NFC 交互…');
@@ -739,14 +745,16 @@ function openLock(deviceId) {
         return nfcOpenFlow(deviceId);
       });
     }
-  } else if (bleAvailable) {
+  } else if (method === 'ble') {
     setMethodChip('蓝牙', 'ble');
     openStep(pref === 'nfc' ? 'NFC 未开启，改用蓝牙开门…' : '正在连接门锁…');
     p = openViaBle(deviceId);
   } else {
-    setMethodChip('远程', 'remote');
-    openStep(pref === 'nfc' ? 'NFC 不可用，改用远程开门…' : '蓝牙不可用，尝试远程开门…');
-    p = remoteOpenFlow(deviceId);
+    setBtnState('fail', '无法开门');
+    setMethodChip('未就绪', 'off');
+    openTip(nfcSupported ? '蓝牙未开启且 NFC 未启用，请在系统设置中开启任一方式后重试'
+                        : '蓝牙未开启，请打开手机蓝牙后重试');
+    return;
   }
 
   p.then(function () {
@@ -803,12 +811,6 @@ function nfcOpenFlow(deviceId, isRetry) {
     return r;
   });
 }
-/* 远程开门：直接走开门指令接口 */
-function remoteOpenFlow(deviceId) {
-  return API.post(API.EP.nfcCommandCreate, { device_id: deviceId, remote: true })
-    .catch(function () { /* 部分版本无远程指令，保持成功判定交给服务端 */ });
-}
-
 /* ============ 绑定寝室 ============ */
 function viewBind() {
   appEl.innerHTML =

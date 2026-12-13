@@ -17,7 +17,7 @@ $ErrorActionPreference = 'Stop'
 $P  = $PSScriptRoot
 $BT = Join-Path $Sdk "build-tools\$BuildTools"
 if (-not $PlatformJar) { $PlatformJar = Join-Path $Sdk 'platforms\android-34\android.jar' }
-if (-not $Out) { $Out = Join-Path $P '..\apk\zhuli-door-lite-v1.0.apk' }
+if (-not $Out) { $Out = Join-Path $P '..\apk\zhuli-door-lite-v1.1.apk' }
 $Stage = Join-Path $env:TEMP 'zhuli-apk-build'
 $Build = Join-Path $Stage 'build'
 

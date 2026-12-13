@@ -7,6 +7,24 @@
   <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
+  <script>
+/* 启动异常兜底：任何脚本错误都显示出来，避免白屏 */
+window.onerror = function (m, src, line, col, err) {
+  try {
+    var box = document.getElementById('boot-error');
+    if (!box) {
+      box = document.createElement('div');
+      box.id = 'boot-error';
+      box.style.cssText = 'position:fixed;left:12px;right:12px;top:70px;z-index:9999;background:#fff;border:1px solid #f5c2c0;border-radius:14px;padding:14px 16px;box-shadow:0 8px 28px rgba(0,0,0,.12);font:13px/1.6 -apple-system,sans-serif;color:#a8071a;white-space:pre-wrap;word-break:break-all';
+      document.body.appendChild(box);
+    }
+    box.textContent = '页面加载出错：\n' + m + '\n' + (src || '') + ':' + line +
+      '\n\n请截图反馈此信息，或点此重试';
+    box.onclick = function () { location.reload(); };
+  } catch (e) {}
+  return false;
+};
+</script>
   <div id="app"></div>
   <div class="toast" id="toast"></div>
   <div class="mask" id="mask">

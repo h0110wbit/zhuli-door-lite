@@ -176,6 +176,8 @@ html, body {
 .method-chip.nfc { background: #e6f9ef; color: #0aa35a; }
 .method-chip.remote { background: #f2f3f5; color: #6b7280; }
 .method-chip.mock { background: #fff4e6; color: #d97706; }
+.method-chip.off { background: #fff1f0; color: #d4380d; }
+.dot-off { background: #d4380d; }
 /* 登录页初始密码提示 */
 .pwd-hint {
   margin: 14px 16px 4px; padding: 12px 16px;
